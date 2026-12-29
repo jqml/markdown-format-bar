@@ -8,6 +8,7 @@ interface Swatch {
 export interface Settings {
   showBar: boolean;
   headingScope: "line" | "all";
+  allowHeadingOverflow: boolean;
   reverseHeadings: boolean;
   menuText: boolean;
   menuHighlight: boolean;
@@ -97,6 +98,7 @@ export function sanitize(input: unknown): Settings {
   return {
     showBar: data.showBar === true,
     headingScope: data.headingScope === "all" ? "all" : "line",
+    allowHeadingOverflow: data.allowHeadingOverflow !== false,
     reverseHeadings: data.reverseHeadings === true,
     menuText: data.menuText !== false,
     menuHighlight: data.menuHighlight !== false,
@@ -138,7 +140,7 @@ export class FormatSettingsTab extends PluginSettingTab {
   getSettingDefinitions(): Row[] {
     const s = this.settings;
     const toggle = (
-      key: "showBar" | "reverseHeadings" | "menuText" | "menuHighlight" | "menuBar",
+      key: "showBar" | "allowHeadingOverflow" | "reverseHeadings" | "menuText" | "menuHighlight" | "menuBar",
       name: string,
       desc?: string,
     ): Row => ({
@@ -189,6 +191,11 @@ export class FormatSettingsTab extends PluginSettingTab {
           );
         },
       },
+      toggle(
+        "allowHeadingOverflow",
+        "Allow heading overflow past H6",
+        "Let heading demotion step H6 into H7+ (#######) so levels stay distinct until remapped.",
+      ),
       toggle(
         "reverseHeadings",
         "Reverse heading buttons",

@@ -33,10 +33,15 @@ Assign shortcuts under **Settings → Hotkeys**. No shortcuts are assigned autom
 | Demote heading (add #) | demote-heading |
 | Promote all headings in file (remove #) | promote-all-headings |
 | Demote all headings in file (add #) | demote-all-headings |
+| Remap heading levels… | remap-headings |
 
-**Decrease heading level** with Promote (H2 → H1 → plain text). **Increase heading level** with Demote (plain text → H1 → H2, up to H6). In a multiline selection containing headings, only headings shift. With no headings, Demote adds H1 to each eligible nonblank line.
+**Decrease heading level** with Promote (H2 → H1 → plain text). **Increase heading level** with Demote (plain text → H1 → H2). In a multiline selection containing headings, only headings shift. With no headings, Demote adds H1 to each eligible nonblank line.
 
-Whole-file commands shift existing hash headings in one undo step. Promotion preserves H1 and demotion stops at H6. Both scopes skip YAML frontmatter, fenced and indented code, and display math. Bar settings leave command behavior unchanged.
+Whole-file commands shift existing hash headings in one undo step. Whole-file promotion preserves H1. Both scopes skip YAML frontmatter, fenced and indented code, and display math.
+
+**Allow heading overflow past H6** is on by default. Demoting H4/H5/H6 gives H5/H6/H7, so promoting restores the original levels. H7–H12 are temporary hash markers beyond standard Markdown headings. Demotion stops at H12. Turn overflow off to stop at H6 while keeping promotion available for existing overflow.
+
+Open **H#** or run **Remap heading levels…** to see counts for each level in the file. Choose targets with −, + or the dropdown (including **Plain**), then press **Apply** or Enter. All changes use the original levels and undo together. **H7+ → H6** immediately flattens only overflow levels.
 
 ## Note format
 

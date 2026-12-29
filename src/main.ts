@@ -1,6 +1,7 @@
+import { headingPanel } from "./heading-panel";
 import { Editor, MarkdownView, Menu, Notice, Plugin } from "obsidian";
 import { active, caretTarget, embedRange, format, Kind } from "./format";
-import { allHeadingsChanges, headingChanges } from "./headings";
+import { allHeadingsChanges, shiftHeadings } from "./headings";
 import { FormatSettingsTab, sanitize } from "./settings";
 import { button, labels, picker, removeLabels } from "./picker";
 
@@ -73,15 +74,15 @@ function headingLabel(add: boolean, all: boolean) {
   return add ? `Demote ${scope} (add #)` : `Promote ${scope} (remove #)`;
 }
 
-function heading(editor: Editor, add: boolean, all = false) {
+function heading(editor: Editor, add: boolean, all: boolean, overflow: boolean) {
   const lines = editor.getValue().split("\n");
   const start = editor.getCursor("from"), end = editor.getCursor("to");
   const last = end.ch === 0 && end.line > start.line ? end.line - 1 : end.line;
-  const { changes, reason } = all ? allHeadingsChanges(lines, add)
-    : { changes: headingChanges(lines, start.line, last, add), reason: null };
+  const { changes, reason } = all ? allHeadingsChanges(lines, add, overflow)
+    : shiftHeadings(lines, start.line, last, add, false, overflow);
   if (changes.length) editor.transaction({ changes });
-  else if (reason) new Notice(reason === "none" ? "No headings in this file."
-    : `All headings are already at ${reason === "min" ? "H1" : "H6"}.`);
+  else if (reason && (all || reason === "max")) new Notice(reason === "none" ? "No headings in this file."
+    : `All headings are already at ${reason === "min" ? "H1" : overflow ? "H12" : "H6"}.`);
   editor.focus();
 }
 
@@ -202,17 +203,24 @@ export default class MarkdownFormatBar extends Plugin {
       });
     }
     this.addCommand({
+      id: "remap-headings",
+      name: "Remap heading levels…",
+      editorCallback: (editor, info) => {
+        this.openLevels(editor, info instanceof MarkdownView ? info.containerEl : activeDocument.body);
+      },
+    });
+    this.addCommand({
       id: "promote-heading",
       name: "Promote heading (remove #)",
       editorCallback: (e) => {
-        heading(e, false);
+        heading(e, false, false, this.prefs.allowHeadingOverflow);
       },
     });
     this.addCommand({
       id: "demote-heading",
       name: "Demote heading (add #)",
       editorCallback: (e) => {
-        heading(e, true);
+        heading(e, true, false, this.prefs.allowHeadingOverflow);
       },
     });
     for (const add of [false, true]) {
@@ -220,7 +228,7 @@ export default class MarkdownFormatBar extends Plugin {
         id: add ? "demote-all-headings" : "promote-all-headings",
         name: headingLabel(add, true),
         editorCallback: (editor) => {
-          heading(editor, add, true);
+          heading(editor, add, true, this.prefs.allowHeadingOverflow);
         },
       });
     }
@@ -311,17 +319,33 @@ export default class MarkdownFormatBar extends Plugin {
     }
   }
 
+  private anchorPoint(editor: Editor, host: HTMLElement, from: number, anchor?: HTMLElement) {
+    // CM6 provides viewport coordinates even after a context menu takes focus.
+    const cm = (editor as Editor & { cm?: { coordsAtPos(offset: number): DOMRect | null } }).cm;
+    return anchor?.getBoundingClientRect() ??
+      cm?.coordsAtPos?.(from) ??
+      host.querySelector(".cm-cursor")?.getBoundingClientRect() ??
+      host.getBoundingClientRect();
+  }
+
+  private openLevels(editor: Editor, host: HTMLElement, anchor?: HTMLElement) {
+    this.closePicker?.();
+    const point = this.anchorPoint(editor, host, editor.posToOffset(editor.getCursor("from")), anchor);
+    const dispose = headingPanel(host.ownerDocument, point, editor, this.prefs.allowHeadingOverflow, focus => {
+      this.closePicker?.();
+      if (focus) editor.focus();
+    });
+    if (dispose) this.closePicker = () => {
+      dispose();
+      this.closePicker = undefined;
+    };
+  }
+
   private open(target: Target, kind: Kind, host: HTMLElement, anchor?: HTMLElement) {
     this.closePicker?.();
     const { editor, source, from, to } = target;
     const doc = host.ownerDocument;
-    // CM6 provides viewport coordinates even after a context menu takes focus.
-    const cm = (editor as Editor & { cm?: { coordsAtPos(offset: number): DOMRect | null } }).cm;
-    const point =
-      anchor?.getBoundingClientRect() ??
-      cm?.coordsAtPos?.(from) ??
-      host.querySelector(".cm-cursor")?.getBoundingClientRect() ??
-      host.getBoundingClientRect();
+    const point = this.anchorPoint(editor, host, from, anchor);
     const dispose = picker(
       doc,
       point,
@@ -421,7 +445,7 @@ export default class MarkdownFormatBar extends Plugin {
     controls.createSpan();
     for (const add of [false, true]) {
       const control = button(controls, "", add ? "H+" : "H−", () => {
-        heading(view.editor, add !== this.prefs.reverseHeadings, this.prefs.headingScope === "all");
+        heading(view.editor, add !== this.prefs.reverseHeadings, this.prefs.headingScope === "all", this.prefs.allowHeadingOverflow);
       });
       control.dataset.add = String(add);
     }
@@ -429,6 +453,11 @@ export default class MarkdownFormatBar extends Plugin {
       this.prefs.headingScope = this.prefs.headingScope === "all" ? "line" : "all";
       this.save();
     }).className = "mfb-scope";
+    const levels = button(controls, "Remap heading levels", "H#", () => {
+      this.openLevels(view.editor, view.containerEl, levels);
+    });
+    levels.className = "mfb-levels";
+    levels.title = "Remap heading levels…";
     button(bar, "Hide formatting bar", "×", () => {
       this.toggle();
       view.editor.focus();

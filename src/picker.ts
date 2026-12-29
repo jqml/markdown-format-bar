@@ -79,6 +79,34 @@ export function picker(
     apply(null);
   });
 
+  const initial = buttons.find((b) => b.getAttribute("aria-pressed") === "true") ?? buttons[0] ?? custom;
+  return mountPicker(panel, point, dismiss, initial, (event) => {
+    if (event.key.startsWith("Arrow") && doc.activeElement !== custom && buttons.length) {
+      event.preventDefault();
+      const step = text ? 10 : 6;
+      const delta =
+        event.key === "ArrowRight"
+          ? 1
+          : event.key === "ArrowLeft"
+            ? -1
+            : event.key === "ArrowDown"
+              ? step
+              : -step;
+      const idx = buttons.findIndex((b) => b === doc.activeElement);
+      buttons[(((idx + delta) % buttons.length) + buttons.length) % buttons.length].focus();
+    }
+  });
+}
+
+export function mountPicker(
+  panel: HTMLElement,
+  point: { left: number; bottom: number; top: number },
+  dismiss: (focus: boolean) => void,
+  initial: HTMLElement,
+  onKey: (event: KeyboardEvent) => void,
+) {
+  const doc = panel.ownerDocument;
+  const win = doc.defaultView!;
   const viewport = win.visualViewport;
   function position() {
     const x = viewport?.offsetLeft ?? 0;
@@ -102,30 +130,16 @@ export function picker(
       event.stopPropagation();
       dismiss(true);
     } else if (event.key === "Tab") {
-      const items = [...buttons, custom, footer.lastElementChild];
-      if (doc.activeElement === (event.shiftKey ? items[0] : footer.lastElementChild)) {
+      const items = panel.querySelectorAll<HTMLElement>("button:enabled, select:enabled, input:enabled");
+      const first = items[0], last = items[items.length - 1];
+      if (doc.activeElement === (event.shiftKey ? first : last)) {
         event.preventDefault();
-        (event.shiftKey ? footer.querySelector("button") : (buttons[0] ?? custom))?.focus();
+        (event.shiftKey ? last : first).focus();
       }
-    } else if (event.key.startsWith("Arrow") && doc.activeElement !== custom && buttons.length) {
-      event.preventDefault();
-      const step = text ? 10 : 6;
-      const delta =
-        event.key === "ArrowRight"
-          ? 1
-          : event.key === "ArrowLeft"
-            ? -1
-            : event.key === "ArrowDown"
-              ? step
-              : -step;
-      const idx = buttons.findIndex((b) => b === doc.activeElement);
-      buttons[(((idx + delta) % buttons.length) + buttons.length) % buttons.length].focus();
-    }
+    } else onKey(event);
   }
   position();
-  (buttons.find((b) => b.getAttribute("aria-pressed") === "true") ?? buttons[0] ?? custom).focus({
-    preventScroll: true,
-  });
+  initial.focus({ preventScroll: true });
   doc.addEventListener("keydown", key, true);
   let disposed = false;
   win.queueMicrotask(() => {

@@ -192,7 +192,7 @@ assert.equal(
 );
 pass("Word expansion, whitespace, malformed markup and multiline");
 
-const { headingChanges } = await unit("headings");
+const { headingChanges, headingCounts, remapHeadingsChanges } = await unit("headings");
 function headings(s, add, first = 0, last = s.split("\n").length - 1) {
   const rows = s.split("\n");
   for (const { from, to, text } of headingChanges(rows, first, last, add)) {
@@ -202,22 +202,43 @@ function headings(s, add, first = 0, last = s.split("\n").length - 1) {
   return rows.join("\n");
 }
 assert.equal(headings("text\n## hello", false, 1, 1), "text\n# hello");
-assert.equal(headings("# a\ntext\n###### b", true), "## a\ntext\n###### b");
+assert.equal(headings("# a\ntext\n###### b", true), "## a\ntext\n####### b");
 assert.equal(headings("# a\ntext\n###### b", false), "a\ntext\n##### b");
 assert.equal(headings("#### TY4et", false), "### TY4et");
 assert.equal(headings("#### TY4et", true), "##### TY4et");
 assert.equal(headings("# Title", false), "Title");
 assert.equal(headings("Title", true), "# Title");
 assert.equal(headings("a\nb", true), "# a\n# b");
-assert.equal(headings("before\n###### full\n- item", true), "before\n###### full\n- item");
+assert.equal(headings("before\n###### full\n- item", true), "before\n####### full\n- item");
 const blocks =
   "---\n# key\n---\n\x60\x60\x60python\n# comment\n\x60\x60\x60\n~~~js\n# example\n~~~\n$$\n# math\n$$\n$$x$$\n";
 assert.equal(headings(blocks + "hello", true), blocks + "# hello");
 assert.equal(headings(blocks, false, 4, 4), blocks);
+const levels = Array.from({ length: 12 }, (_, i) => i + 1);
+const ignored = blocks + "    # code\n\t## code\n#tag\n#######tag\n############# beyond\n";
+assert.deepEqual(headingCounts((ignored + levels.map(n => "#".repeat(n) + "\tx").reverse().join("\n")).split("\n")),
+  levels.map(level => ({ level, count: 1 })));
+assert.equal(headings("########### x", true), "############ x");
+assert.equal(headings("############ x", true), "############ x");
+const sample = ignored + "##### A\n###### B\n  #######\t  C";
+function mapped(entries) {
+  const lines = sample.split("\n");
+  for (const {from, to, text} of remapHeadingsChanges(lines, new Map(entries))) {
+    const line = lines[from.line];
+    lines[from.line] = line.slice(0, from.ch) + text + line.slice(to.ch);
+  }
+  return lines.join("\n");
+}
+assert.equal(mapped([[7,6]]), ignored + "##### A\n###### B\n  ######\t  C");
+assert.equal(mapped([[5,6],[6,7]]), ignored + "###### A\n####### B\n  #######\t  C");
+assert.equal(mapped([[1,2],[7,0]]), ignored + "##### A\n###### B\n  C");
+assert.deepEqual(remapHeadingsChanges(sample.split("\n"), new Map([[7,7]])), []);
 pass("Headings, end stops and protected blocks");
 
 const { sanitize } = await unit("settings");
 const defaults = sanitize(null);
+assert.equal(defaults.allowHeadingOverflow, true);
+assert.equal(sanitize({ allowHeadingOverflow: false }).allowHeadingOverflow, false);
 assert.equal(defaults.showBar, false);
 assert.equal(defaults.headingScope, "line");
 assert.equal(sanitize({ headingScope: true }).headingScope, "line");
@@ -360,7 +381,7 @@ function menu() {
 }
 await plugin.onload();
 bars(0);
-assert.equal(commands.size, 11);
+assert.equal(commands.size, 12);
 function settingToggle(name, value) {
   const definition = plugin.tab.getSettingDefinitions().find((row) => row.name === name);
   definition.render({
@@ -678,7 +699,7 @@ editor.transaction = ({ changes }) => {
 const body = blocks + "    # code\n\t## code\nbody\n- bullet\n> # quote\n";
 const file = body + "# Title\nparagraph\n### Middle\n###### End";
 const promoted = body + "# Title\nparagraph\n## Middle\n##### End";
-const demoted = body + "## Title\nparagraph\n#### Middle\n###### End";
+const demoted = body + "## Title\nparagraph\n#### Middle\n####### End";
 const promote = commands.get("promote-all-headings");
 const demote = commands.get("demote-all-headings");
 assert.equal(promote.name, "Promote all headings in file (remove #)");
@@ -693,7 +714,7 @@ for (const [command, expected] of [[promote, promoted], [demote, demoted]]) {
 for (const [command, title, message] of [
   [promote, "", "No headings in this file."],
   [promote, "# One", "All headings are already at H1."],
-  [demote, "###### Six", "All headings are already at H6."],
+  [demote, "############ Twelve", "All headings are already at H12."],
 ]) {
   select(body + title, 0);
   command.editorCallback(editor);
@@ -742,7 +763,113 @@ minus.click();
 assert.equal(editor.source, "#### TY4et\n## Other");
 pass("Whole-file commands, protected blocks, notices, single transactions and live scope");
 
+const hierarchy = "#### A\n##### B\n###### C";
+const shifted = "##### A\n###### B\n####### C";
+select(hierarchy, 0);
+demote.editorCallback(editor);
+assert.equal(editor.source, shifted);
+promote.editorCallback(editor);
+assert.equal(editor.source, hierarchy);
+settingToggle("Allow heading overflow past H6", false);
+select("###### C\n####### D", 0);
+demote.editorCallback(editor);
+assert.equal(notices.pop(), "All headings are already at H6.");
+plus.click();
+assert.equal(editor.source, "###### C\n####### D");
+promote.editorCallback(editor);
+assert.equal(editor.source, "##### C\n###### D");
+select("####### D", 0);
+commands.get("promote-heading").editorCallback(editor);
+assert.equal(editor.source, "###### D");
+commands.get("demote-heading").editorCallback(editor);
+assert.equal(editor.source, "###### D");
+assert.equal(notices.pop(), "All headings are already at H6.");
+pass("Overflow round trip, disabled demotion and recovery");
+
+const openLevels = () => commands.get("remap-headings").editorCallback(editor, views[0]);
+const control = text => [...popup().querySelectorAll("button")].find(b => b.textContent === text);
+const keyDown = key => doc.activeElement.dispatchEvent(new window.KeyboardEvent("keydown", { key, bubbles: true }));
+const levelsButton = find(".mfb-levels");
+assert.equal(levelsButton.textContent, "H#");
+select(ignored, 0);
+openLevels();
+assert.equal(notices.pop(), "No headings in this file.");
+assert.equal(popup(), null);
+select(hierarchy, 0);
+levelsButton.click();
+assert.equal(control("H7+ → H6"), undefined);
+assert.equal(find('[aria-label="Increase target for H6"]').disabled, true);
+keyDown("Escape");
+assert.equal(popup(), null);
+settingToggle("Allow heading overflow past H6", true);
+select(shifted + "\n####### D\n############ E", 0);
+openLevels();
+assert.deepEqual([...popup().querySelectorAll(".mfb-level-row > span")].map(e => e.textContent),
+  ["H5 (1)", "H6 (1)", "H7 (2)", "H12 (1)"]);
+let expectedTransactions = transactions;
+control("H7+ → H6").click();
+assert.equal(transactions, ++expectedTransactions);
+assert.equal(editor.source, "##### A\n###### B\n###### C\n###### D\n###### E");
+assert.equal(popup(), null);
+
+select("---\nupdated: 1\n---\n" + shifted, 0);
+levelsButton.click();
+assert.ok(control("Apply").disabled && control("Reset").disabled);
+const firstTarget = find(".mfb-level-row select");
+assert.equal(firstTarget.length, 9);
+for (let n = 5; n < 12; n++) control("+").click();
+assert.equal(firstTarget.value, "12");
+assert.ok(control("+").disabled);
+control("Reset").click();
+control("−").click();
+assert.equal(firstTarget.value, "4");
+assert.equal(count(".mfb-changed"), 1);
+control("Reset").click();
+assert.equal(firstTarget.value, "5");
+control("+").click();
+find('[aria-label="Increase target for H6"]').click();
+const seventh = find('[aria-label="Target for H7"]');
+seventh.value = "0";
+seventh.dispatchEvent(new window.Event("change"));
+editor.source = editor.source.replace("updated: 1", "updated: 2\nother: true");
+editor.focused = false;
+control("Apply").click();
+assert.equal(transactions, ++expectedTransactions);
+assert.equal(editor.source, "---\nupdated: 2\nother: true\n---\n###### A\n####### B\nC");
+assert.ok(editor.focused);
+assert.equal(popup(), null);
+openLevels();
+control("−").click();
+editor.source += "\n# inserted";
+const changed = editor.source;
+keyDown("Enter");
+assert.equal(notices.pop(), "Headings changed. Open the panel again.");
+assert.equal(editor.source, changed);
+assert.equal(transactions, expectedTransactions);
+assert.equal(popup(), null);
+openLevels();
+control("−").click();
+keyDown("Enter");
+assert.equal(transactions, ++expectedTransactions);
+assert.ok(editor.source.endsWith("\ninserted"));
+openLevels();
+await Promise.resolve();
+doc.body.click();
+assert.equal(popup(), null);
+assert.equal(tracked.size, 0);
+openLevels();
+events.get("file-open")();
+assert.equal(popup(), null);
+openLevels();
 find(".mfb-text").click();
+assert.equal(count(".mfb-heading-panel"), 0);
+assert.ok(popup());
+openLevels();
+assert.equal(count(".mfb-picker"), 1);
+assert.ok(find(".mfb-heading-panel"));
+await Promise.resolve();
+pass("Selective heading panel, live edits, dismissal and picker replacement");
+
 assert.ok(tracked.size);
 plugin.unload();
 await Promise.resolve();

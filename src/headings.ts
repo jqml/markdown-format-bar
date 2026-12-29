@@ -33,7 +33,39 @@ export function protectedLines(lines: string[]): boolean[] {
   });
 }
 
-function shift(lines: string[], first: number, last: number, add: boolean, all: boolean) {
+const heading = /^(#{1,12})(?:[ \t]+|$)/;
+
+function visitHeadings(lines: string[], visit: (level: number, line: number, ch: number, width: number) => void) {
+  const skip = protectedLines(lines);
+  lines.forEach((value, line) => {
+    if (skip[line]) return;
+    const body = value.trimStart();
+    const match = heading.exec(body);
+    if (match) visit(match[1].length, line, value.length - body.length, match[0].length);
+  });
+}
+
+export function headingCounts(lines: string[]) {
+  const counts = Array<number>(13).fill(0);
+  visitHeadings(lines, level => { counts[level]++; });
+  return counts.flatMap((count, level) => count ? [{ level, count }] : []);
+}
+
+export function remapHeadingsChanges(lines: string[], mapping: ReadonlyMap<number, number>) {
+  const changes: import("obsidian").EditorChange[] = [];
+  visitHeadings(lines, (level, line, ch, width) => {
+    const target = mapping.get(level);
+    if (target === undefined || target === level || !Number.isInteger(target) || target < 0 || target > 12) return;
+    changes.push({
+      from: { line, ch },
+      to: { line, ch: ch + (target ? level : width) },
+      text: "#".repeat(target),
+    });
+  });
+  return changes;
+}
+
+export function shiftHeadings(lines: string[], first: number, last: number, add: boolean, all: boolean, allowOverflow: boolean) {
   const skip = protectedLines(lines);
   const changes = [];
   let found = false;
@@ -41,15 +73,15 @@ function shift(lines: string[], first: number, last: number, add: boolean, all: 
     const value = lines[line];
     if (skip[line] || !value.trim()) continue;
     const ch = value.length - value.trimStart().length;
-    const match = /^(#{1,6})(?:[ \t]+|$)/.exec(value.slice(ch));
+    const match = heading.exec(value.slice(ch));
     const level = match?.[1].length ?? 0;
     if (level && !found) {
-      // Discard provisional plain-line additions even if the first heading is H6.
+      // Discard provisional plain-line additions even if the first heading is at the limit.
       changes.length = 0;
       found = true;
     }
     if (!level && (all || found || !add)) continue;
-    if (add ? level === 6 : all && level === 1) continue;
+    if (add ? level >= (allowOverflow ? 12 : 6) : all && level === 1) continue;
     const remove = add ? 0 : level === 1 ? (match?.[0].length ?? 1) : 1;
     changes.push({
       from: { line, ch },
@@ -61,10 +93,10 @@ function shift(lines: string[], first: number, last: number, add: boolean, all: 
   return { changes, reason } as const;
 }
 
-export function headingChanges(lines: string[], first: number, last: number, add: boolean) {
-  return shift(lines, first, last, add, false).changes;
+export function headingChanges(lines: string[], first: number, last: number, add: boolean, allowOverflow = true) {
+  return shiftHeadings(lines, first, last, add, false, allowOverflow).changes;
 }
 
-export function allHeadingsChanges(lines: string[], add: boolean) {
-  return shift(lines, 0, lines.length - 1, add, true);
+export function allHeadingsChanges(lines: string[], add: boolean, allowOverflow = true) {
+  return shiftHeadings(lines, 0, lines.length - 1, add, true, allowOverflow);
 }
