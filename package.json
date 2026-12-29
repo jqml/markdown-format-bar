@@ -1,0 +1,32 @@
+{
+  "name": "markdown-format-bar",
+  "version": "0.1.0",
+  "description": "Hidable formatting bar, right-click text color & highlight swatches, and heading level controls for Markdown notes.",
+  "main": "main.js",
+  "scripts": {
+    "dev": "node esbuild.config.mjs",
+    "test": "node tests/run-tests.mjs",
+    "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
+    "lint": "eslint .",
+    "check": "npm run lint && tsc -noEmit -skipLibCheck",
+    "deploy:test": "npm run build && node scripts/deploy-to-vault.mjs"
+  },
+  "keywords": [
+    "obsidian",
+    "plugin",
+    "markdown",
+    "formatting"
+  ],
+  "author": "Pat",
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^20.11.30",
+    "@typescript-eslint/parser": "^8.64.0",
+    "esbuild": "^0.28.1",
+    "eslint": "^9.39.5",
+    "eslint-plugin-obsidianmd": "^0.4.1",
+    "jsdom": "^31.3.0",
+    "obsidian": "^1.5.12",
+    "typescript": "^5.4.2"
+  }
+}

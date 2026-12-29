@@ -1,0 +1,10 @@
+{
+  "id": "markdown-format-bar",
+  "name": "Markdown Format Bar",
+  "version": "0.1.0",
+  "minAppVersion": "1.5.0",
+  "description": "Hidable formatting bar, right-click text color & highlight swatches, and heading level controls for Markdown notes.",
+  "author": "JQML",
+  "authorUrl": "https://github.com/jqml",
+  "isDesktopOnly": false
+}

@@ -1,0 +1,55 @@
+# Markdown Format Bar
+
+Color text, highlight phrases, and adjust Markdown headings on desktop and mobile. The formatting bar starts hidden. No runtime dependencies beyond Obsidian.
+
+## Format a note
+
+In editing mode, select a phrase or place the cursor in a word. Open the editor context menu and choose **Text color** or **Highlight**. Choose a swatch or use the native color input. Arrow keys move between swatches, Enter applies, and Escape or a tap outside dismisses the picker.
+
+With no selection inside an existing color or highlight, the action targets that entire layer. Select just part of it to change that part and keep both sides unchanged. Remove either layer independently from the picker or context menu.
+
+Choose **Show formatting bar** for a single row above each Markdown editor. **A** and **H** open the pickers. **H−** removes a hash and **H+** adds one. The **×** hides the bar everywhere. Reading view stays clear.
+
+Under **Settings → Markdown Format Bar**, edit or reorder both text palettes and named highlights, reset recent colors, reverse the heading buttons, or choose which menu entries appear. Text colors use six hex digits. Highlights accept eight including opacity, with A6 added to six-digit colors.
+
+## Commands
+
+Assign shortcuts under **Settings → Hotkeys**. No shortcuts are assigned automatically.
+
+| Command | ID |
+| --- | --- |
+| Toggle formatting bar | toggle-format-bar |
+| Apply text color | pick-text-color |
+| Apply last-used text color | apply-last-text-color |
+| Remove text color | remove-text-color |
+| Apply highlight color | pick-highlight-color |
+| Apply last-used highlight color | apply-last-highlight-color |
+| Remove highlight | remove-highlight |
+| Promote heading (remove #) | promote-heading |
+| Demote heading (add #) | demote-heading |
+
+**Decrease heading level** with Promote (H2 → H1 → plain text). **Increase heading level** with Demote (plain text → H1 → H2, up to H6). These commands affect the current line or selected lines, skipping blank lines, YAML frontmatter, fenced code, and display math.
+
+## Note format
+
+The plugin writes inline HTML and needs no custom renderer.
+
+    <mark style="background: #FFF3A3A6;"><span style="color:#c00000">Example</span></mark>
+
+Legacy font colors and marks are recognized. Removing a highlight with other attributes retains them on a neutral span. Multiline selections are formatted line by line, leaving blank lines and common block prefixes alone. Use balanced inline tags on a single line. Lines with unmatched HTML tags are skipped. Markdown inside HTML can render differently across readers.
+
+## Install and build
+
+Requires Obsidian 1.5.0 or later. For manual installation, place main.js, manifest.json and styles.css in the markdown-format-bar folder under your vault’s plugin directory, then enable it in Community plugins.
+
+With Node 22, run the following from the repository root.
+
+    npm ci
+    npm run lint
+    npm run check
+    npm test
+    npm run build
+
+Use npm run dev for watch mode. Tests include pure formatting cases, jsdom integration, and a production bundle limit of 60,000 bytes.
+
+MIT licensed.
