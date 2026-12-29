@@ -3,6 +3,8 @@ export function protectedLines(lines: string[]): boolean[] {
   let yaml = /^\uFEFF?---\s*$/.test(lines[0]);
   let fence = "";
   let math = false;
+  let lastMarker = lines.length - 1;
+  while (lastMarker >= 0 && !lines[lastMarker].includes("$$")) lastMarker--;
   return lines.map((line, index) => {
     if (yaml) {
       if (index && /^(---|\.\.\.)\s*$/.test(line)) yaml = false;
@@ -23,7 +25,7 @@ export function protectedLines(lines: string[]): boolean[] {
     }
     if (math || body.startsWith("$$")) {
       if (body.indexOf("$$", math ? 0 : 2) >= 0) math = false;
-      else math = true;
+      else math = index < lastMarker;
       return true;
     }
     return false;

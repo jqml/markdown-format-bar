@@ -15,6 +15,7 @@ interface Run {
   end: number;
   path: Layer[];
   opaque?: boolean;
+  code?: boolean;
 }
 
 // Split only at declaration boundaries, preserving quoted strings and URLs.
@@ -83,87 +84,117 @@ function parse(line: string) {
     stack: Layer[] = [],
     runs: Run[] = [];
   const token = /(`+)[^\n]*?\1(?!`)|<!--.*?-->|<(\/?)([a-z][\w:-]*)(?=[\s/>])(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi;
+  // Pair first so an orphan opener never becomes an ancestor of later runs.
+  const tokens: RegExpExecArray[] = [];
+  const paired = new Map<number, Layer>();
   let match: RegExpExecArray | null;
+  while ((match = token.exec(line))) {
+    tokens.push(match);
+    const name = match[3]?.toLowerCase();
+    if (!name || !/^(span|mark|font)$/.test(name) || /\/>$/.test(match[0])) continue;
+    if (!match[2]) {
+      stack.push({ name, open: match[0], close: "", start: match.index, end: 0 });
+      continue;
+    }
+    let i = stack.length - 1;
+    while (i >= 0 && stack[i].name !== name) i--;
+    if (i < 0) continue;
+    const layer = stack[i];
+    stack.length = i;
+    layer.end = token.lastIndex;
+    layer.close = match[0];
+    if (name === "mark") layer.kind = "highlight";
+    tag(name === "mark" ? "highlight" : "text", null, layer);
+    paired.set(layer.start, layer);
+    paired.set(match.index, layer);
+  }
+  stack.length = 0;
   let at = 0;
   function run(end: number) {
     if (end > at) runs.push({ start: at, end, path: stack.slice() });
   }
-  while ((match = token.exec(line))) {
-    run(match.index);
-    at = token.lastIndex;
-    const name = match[3]?.toLowerCase();
-    if (
-      !name ||
-      /\/>$/.test(match[0]) ||
-      /^(area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/.test(name)
-    ) {
-      runs.push({ start: match.index, end: at, opaque: true, path: stack.slice() });
-    } else if (match[2]) {
-      const top = stack.pop();
-      if (!top || top.name !== name) return null;
-      top.end = at;
-      top.close = match[0];
-      if (top.start + top.open.length === match.index) {
-        runs.push({ start: top.start, end: at, opaque: true, path: stack.slice() });
-      }
+  for (const part of tokens) {
+    run(part.index);
+    at = part.index + part[0].length;
+    const layer = paired.get(part.index);
+    if (!layer) {
+      runs.push({ start: part.index, end: at, opaque: true, code: !!part[1], path: stack.slice() });
+    } else if (part[2]) {
+      stack.pop();
+      if (layer.start + layer.open.length === part.index)
+        runs.push({ start: layer.start, end: at, opaque: true, path: stack.slice() });
     } else {
-      if (stack.length >= 64) return null;
-      const layer: Layer = { name, open: match[0], close: "", start: match.index, end: 0 };
-      if (name === "mark") layer.kind = "highlight";
-      if (name === "mark" || name === "span" || name === "font") {
-        tag(name === "mark" ? "highlight" : "text", null, layer);
-      }
-      stack.push(layer);
       layers.push(layer);
+      stack.push(layer);
     }
   }
   run(line.length);
-  return stack.length ? null : { runs, layers };
+  return { runs, layers };
 }
 
-function enclosing(layers: Layer[], from: number, to: number, kind: Kind) {
-  return layers
-    .slice()
-    .reverse()
-    .find((layer) => layer.kind === kind && layer.start <= from && layer.end >= to && from < layer.end);
+function adjacent(line: string, layers: Layer[], pos: number, kind?: Kind) {
+  let end = pos;
+  if (/[ \t]/.test(line.charAt(end - 1))) end--;
+  while (end > 0) {
+    const start = line.lastIndexOf("<", end - 1);
+    if (start < 0 || !/^<\/(?:span|mark|font)\s*>$/i.test(line.slice(start, end))) break;
+    const layer = layers.find((item) => item.end === end);
+    if (layer && (!kind || layer.kind === kind)) return layer;
+    end = start;
+  }
+}
+
+function touched(line: string, layers: Layer[], from: number, to: number, kind: Kind) {
+  return layers.slice().reverse().find((layer) =>
+    layer.kind === kind && layer.start <= from && from < layer.end && layer.end >= to)
+    ?? (from === to ? adjacent(line, layers, from, kind)
+      : layers.find((layer) => layer.kind === kind && layer.start < to && layer.end > from));
 }
 
 export function active(source: string, from: number, to: number, kind: Kind): string | null {
-  const start = from === 0 ? 0 : source.lastIndexOf("\n", from - 1) + 1;
-  const end = source.indexOf("\n", from);
+  let start = from === 0 ? 0 : source.lastIndexOf("\n", from - 1) + 1;
+  while (start <= to) {
+    const end = source.indexOf("\n", start);
+    const line = source.slice(start, end < 0 ? undefined : end);
+    const layer = touched(line, parse(line).layers, from - start, to - start, kind);
+    if (layer) return layer.value ?? "";
+    if (end < 0) break;
+    start = end + 1;
+  }
+  return null;
+}
+
+function caretRange(line: string, layers: Layer[], runs: Run[], pos: number, kind: Kind) {
+  const current = touched(line, layers, pos, pos, kind) ?? adjacent(line, layers, pos);
+  if (current) return { from: current.start + current.open.length, to: current.end - current.close.length };
+  const run = runs.find((r) => !r.opaque && r.start <= pos && r.end >= pos);
+  if (!run) return null;
+  const text = line.slice(run.start, run.end);
+  const word = /[\p{L}\p{M}\p{N}_-]+/gu;
+  let match: RegExpExecArray | null;
+  while ((match = word.exec(text))) {
+    const from = run.start + match.index, to = run.start + word.lastIndex;
+    if (from <= pos && pos <= to) return { from, to };
+  }
+  return null;
+}
+
+// Resolve the same implicit selection before and after a background edit.
+export function caretTarget(source: string, pos: number, kind: Kind) {
+  const start = pos ? source.lastIndexOf("\n", pos - 1) + 1 : 0;
+  const end = source.indexOf("\n", pos);
   const line = source.slice(start, end < 0 ? undefined : end);
-  const parsed = parse(line);
-  const layer = parsed && enclosing(parsed.layers, from - start, to - start, kind);
-  return layer ? (layer.value ?? "") : null;
+  const { layers, runs } = parse(line);
+  const range = caretRange(line, layers, runs, pos - start, kind);
+  return range && { from: start + range.from, to: start + range.to };
 }
 
 function inline(line: string, from: number, to: number, kind: Kind, color: string | null) {
-  const parsed = parse(line);
-  if (!parsed) return null;
-  const { layers, runs } = parsed;
+  const { layers, runs } = parse(line);
   if (from === to) {
-    const current = enclosing(layers, from, to, kind);
-    if (current) {
-      from = current.start + current.open.length;
-      to = current.end - current.close.length;
-    } else {
-      const run = runs.find((r) => r.start <= from && r.end >= from);
-      if (!run || run.opaque) return null;
-      const text = line.slice(run.start, run.end);
-      const word = /[\p{L}\p{M}\p{N}_-]+/gu;
-      let match: RegExpExecArray | null;
-      while ((match = word.exec(text))) {
-        if (
-          run.start + match.index <= from &&
-          (run.start + word.lastIndex > from || (from === run.end && word.lastIndex === text.length))
-        ) {
-          from = run.start + match.index;
-          to = run.start + word.lastIndex;
-          break;
-        }
-      }
-      if (from === to) return null;
-    }
+    const range = caretRange(line, layers, runs, from, kind);
+    if (!range) return null;
+    ({ from, to } = range);
   }
   const added = tag(kind, color);
   const replacements = new Map<Layer, Layer | null>();
@@ -171,10 +202,16 @@ function inline(line: string, from: number, to: number, kind: Kind, color: strin
     source = "",
     first = -1,
     last = -1;
+  let awaitingClose = false;
   function transition(next: Layer[]) {
     let common = 0;
     while (common < path.length && path[common] === next[common]) common++;
     for (let i = path.length - 1; i >= common; i--) source += path[i].close;
+    // Even a partial same-color selection must leave the outer wrapper.
+    if (awaitingClose && common === 0) {
+      last = source.length;
+      awaitingClose = false;
+    }
     for (let i = common; i < next.length; i++) source += next[i].open;
     path = next;
   }
@@ -186,7 +223,7 @@ function inline(line: string, from: number, to: number, kind: Kind, color: strin
     // wrapper follows that wrapper when it is changed or removed.
     const keepAtom =
       run.opaque &&
-      (left !== run.start || right !== run.end || !run.path.some((layer) => layer.kind === kind));
+      (left !== run.start || right !== run.end || (!run.code && !run.path.some((layer) => layer.kind === kind)));
     if (left >= right || keepAtom) {
       transition(run.path);
       source += text;
@@ -214,6 +251,7 @@ function inline(line: string, from: number, to: number, kind: Kind, color: strin
     if (first < 0) first = source.length;
     source += line.slice(left, right);
     last = source.length;
+    awaitingClose = !!color;
     if (right < run.end) {
       transition(run.path);
       source += line.slice(right, run.end);
@@ -232,7 +270,7 @@ export function format(source: string, from: number, to: number, kind: Kind, col
         : (color.length === 7 ? color + "A6" : color).toUpperCase();
   }
   const lines = source.split("\n");
-  const skip = protectedLines(lines);
+  const skip = color ? protectedLines(lines) : [];
   let offset = 0,
     delta = 0,
     first = -1,
@@ -244,7 +282,7 @@ export function format(source: string, from: number, to: number, kind: Kind, col
       !skip[i] &&
       end >= from &&
       line.trim() &&
-      !/^(?: {4}|\t)/.test(line) &&
+      (!color || !/^(?: {4}|\t)/.test(line)) &&
       !/^\s*(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,}|=+)$/.test(line)
     ) {
       // Leave block syntax and hard line breaks outside the inline HTML.

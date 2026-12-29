@@ -6,7 +6,9 @@ Color text, highlight phrases, and adjust Markdown headings on desktop and mobil
 
 In editing mode, select a phrase or place the cursor in a word. Open the editor context menu and choose **Text color** or **Highlight**. Choose a swatch or use the native color input. Arrow keys move between swatches, Enter applies, and Escape or a tap outside dismisses the picker.
 
-With no selection inside an existing color or highlight, the action targets that entire layer. Select just part of it to change that part and keep both sides unchanged. Remove either layer independently from the picker or context menu.
+With no selection inside an existing color or highlight, the action targets that entire layer. Select just part of it to change that part and keep both sides unchanged. Each enabled context menu picker is followed by a one-click **Remove text color** or **Remove highlight** action, even on plain text. Removing leaves the cursor at the end of the affected range.
+
+Applying a color or highlight clears the selection and moves the cursor beyond the closing tags and one existing space or tab. At line end the plugin adds one space so you can keep typing unstyled text. Adjacent punctuation stays in place.
 
 Choose **Show formatting bar** for a single row above each Markdown editor. **A** and **H** open the pickers. **H−** removes a hash and **H+** adds one. The **×** hides the bar everywhere. Reading view stays clear.
 
@@ -36,7 +38,7 @@ The plugin writes inline HTML and needs no custom renderer.
 
     <mark style="background: #FFF3A3A6;"><span style="color:#c00000">Example</span></mark>
 
-Legacy font colors and marks are recognized. Removing a highlight with other attributes retains them on a neutral span. Multiline selections are formatted line by line, leaving blank lines and common block prefixes alone. Use balanced inline tags on a single line. Lines with unmatched HTML tags are skipped. Markdown inside HTML can render differently across readers.
+Legacy font colors and marks are recognized. Removing a highlight with other attributes retains them on a neutral span. Multiline selections are formatted line by line, leaving blank lines and common block prefixes alone. Use balanced inline tags on a single line. Unmatched and unrelated tags are left intact. Markdown inside HTML can render differently across readers.
 
 ## Install and build
 

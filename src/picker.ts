@@ -127,12 +127,17 @@ export function picker(
     preventScroll: true,
   });
   doc.addEventListener("keydown", key, true);
-  doc.addEventListener("pointerdown", outside, true);
-  doc.addEventListener("click", outside, true);
+  let disposed = false;
+  win.queueMicrotask(() => {
+    if (disposed) return;
+    doc.addEventListener("pointerdown", outside, true);
+    doc.addEventListener("click", outside, true);
+  });
   win.addEventListener("resize", position);
   viewport?.addEventListener("resize", position);
   viewport?.addEventListener("scroll", position);
   return () => {
+    disposed = true;
     panel.remove();
     doc.removeEventListener("keydown", key, true);
     doc.removeEventListener("pointerdown", outside, true);

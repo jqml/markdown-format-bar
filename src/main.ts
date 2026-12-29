@@ -1,5 +1,5 @@
 import { Editor, MarkdownView, Menu, Notice, Plugin } from "obsidian";
-import { active, format, Kind } from "./format";
+import { active, caretTarget, format, Kind } from "./format";
 import { headingChanges } from "./headings";
 import { FormatSettingsTab, sanitize } from "./settings";
 import { button, labels, picker, removeLabels } from "./picker";
@@ -25,20 +25,66 @@ function heading(editor: Editor, add: boolean) {
   editor.focus();
 }
 
-// Only replace the differing interval, keeping surrounding editor state intact.
-function commit(target: Target, result: NonNullable<ReturnType<typeof format>>) {
-  const { editor, source } = target;
-  const next = result.source;
-  if (source === next) return;
+function difference(source: string, next: string) {
   let start = 0,
     tail = 0;
   const limit = Math.min(source.length, next.length);
   while (start < limit && source[start] === next[start]) start++;
   while (tail < limit - start && source[source.length - tail - 1] === next[next.length - tail - 1]) tail++;
-  const from = editor.offsetToPos(start),
-    to = editor.offsetToPos(source.length - tail);
-  editor.replaceRange(next.slice(start, next.length - tail), from, to);
-  editor.setSelection(editor.offsetToPos(result.from), editor.offsetToPos(result.to));
+  return { start, tail };
+}
+
+// Rebase a pending picker over edits before or after its target.
+function refresh(target: Target, kind: Kind): Target | null {
+  const { editor, source, from, to } = target;
+  const next = editor.getValue();
+  if (next === source) return target;
+  const range = from === to ? caretTarget(source, from, kind) : target;
+  if (!range) return null;
+  const { from: left, to: right } = range;
+  const { start, tail } = difference(source, next);
+  let shift = 0;
+  if (start < right) {
+    if (source.length - tail <= left) shift = next.length - source.length;
+    else {
+      // Independent changes on both sides can leave a unique target intact.
+      const text = source.slice(left, right);
+      const index = next.indexOf(text);
+      if (!text || index < 0 || next.lastIndexOf(text) !== index || source.indexOf(text) !== left ||
+          source.lastIndexOf(text) !== left) return null;
+      shift = index - left;
+    }
+  }
+  if (from === to) {
+    const updated = caretTarget(next, from + shift, kind);
+    if (!updated || updated.from !== left + shift || updated.to !== right + shift) return null;
+  }
+  return { editor, source: next, from: from + shift, to: to + shift };
+}
+
+function commit(target: Target, result: NonNullable<ReturnType<typeof format>>, applying: boolean) {
+  const { editor, source } = target;
+  let next = result.source;
+  let cursor = result.to;
+  if (applying) {
+    const tags = /<\/(?:span|mark|font)\s*>/iy;
+    tags.lastIndex = cursor;
+    while (tags.test(next)) cursor = tags.lastIndex;
+    const following = /[ \t\p{P}\p{S}]/uy;
+    following.lastIndex = cursor;
+    if (next[cursor] !== "<" && following.test(next)) cursor = following.lastIndex;
+    else {
+      next = next.slice(0, cursor) + " " + next.slice(cursor);
+      cursor++;
+    }
+  }
+  if (source !== next) {
+    const { start, tail } = difference(source, next);
+    editor.replaceRange(next.slice(start, next.length - tail),
+      editor.offsetToPos(start), editor.offsetToPos(source.length - tail));
+  }
+  const pos = editor.offsetToPos(cursor);
+  editor.setSelection(pos, pos);
 }
 
 export default class MarkdownFormatBar extends Plugin {
@@ -157,20 +203,21 @@ export default class MarkdownFormatBar extends Plugin {
   }
 
   private apply(target: Target, kind: Kind, color: string | null) {
-    const { editor, source, from, to } = target;
     this.closePicker?.();
     if (this.stopped) return;
-    if (editor.getValue() !== source) {
+    const current = refresh(target, kind);
+    if (!current) {
       new Notice("Text changed. Select it again to format it.");
       return;
     }
+    const { editor, source, from, to } = current;
     editor.focus();
     const result = format(source, from, to, kind, color);
     if (!result) {
       if (color) new Notice(noTarget);
       return;
     }
-    commit(target, result);
+    commit(current, result, color !== null);
     if (color && color !== this.last(kind)) {
       if (kind === "text") this.prefs.lastText = color;
       else this.prefs.lastHighlight = color;
@@ -215,7 +262,7 @@ export default class MarkdownFormatBar extends Plugin {
     const enabled = kinds.filter((k) => (k === "text" ? menuText : menuHighlight));
     const target = snapshot(editor);
     menu.addSeparator();
-    for (const kind of enabled)
+    for (const kind of enabled) {
       menu.addItem((item) =>
         item
           .setTitle(labels[kind])
@@ -224,16 +271,14 @@ export default class MarkdownFormatBar extends Plugin {
             this.open(target, kind, host);
           }),
       );
-    for (const kind of enabled) {
-      if (active(target.source, target.from, target.to, kind) !== null)
-        menu.addItem((item) =>
-          item
-            .setTitle(removeLabels[kind])
-            .setIcon("eraser")
-            .onClick(() => {
-              this.apply(target, kind, null);
-            }),
-        );
+      menu.addItem((item) =>
+        item
+          .setTitle(removeLabels[kind])
+          .setIcon("eraser")
+          .onClick(() => {
+            this.apply(target, kind, null);
+          }),
+      );
     }
     if (menuBar)
       menu.addItem((item) =>
