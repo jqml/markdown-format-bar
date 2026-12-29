@@ -10,6 +10,7 @@ export function protectedLines(lines: string[]): boolean[] {
       if (index && /^(---|\.\.\.)\s*$/.test(line)) yaml = false;
       return true;
     }
+    if (!fence && !math && /^(?: {4}| {0,3}\t)/.test(line)) return true;
     const body = line.replace(/^(?:\s*>[ \t]?)*\s*/, "");
     if (fence) {
       const end = body.trimEnd();
@@ -32,16 +33,23 @@ export function protectedLines(lines: string[]): boolean[] {
   });
 }
 
-export function headingChanges(lines: string[], first: number, last: number, add: boolean) {
+function shift(lines: string[], first: number, last: number, add: boolean, all: boolean) {
   const skip = protectedLines(lines);
   const changes = [];
+  let found = false;
   for (let line = first; line <= last; line++) {
     const value = lines[line];
-    if (skip[line] || !value.trim() || /^( {4}|\t)/.test(value)) continue;
+    if (skip[line] || !value.trim()) continue;
     const ch = value.length - value.trimStart().length;
     const match = /^(#{1,6})(?:[ \t]+|$)/.exec(value.slice(ch));
     const level = match?.[1].length ?? 0;
-    if (add ? level === 6 : !level) continue;
+    if (level && !found) {
+      // Discard provisional plain-line additions even if the first heading is H6.
+      changes.length = 0;
+      found = true;
+    }
+    if (!level && (all || found || !add)) continue;
+    if (add ? level === 6 : all && level === 1) continue;
     const remove = add ? 0 : level === 1 ? (match?.[0].length ?? 1) : 1;
     changes.push({
       from: { line, ch },
@@ -49,5 +57,14 @@ export function headingChanges(lines: string[], first: number, last: number, add
       text: add ? (level ? "#" : "# ") : "",
     });
   }
-  return changes;
+  const reason = changes.length ? null : !found ? "none" : add ? "max" : "min";
+  return { changes, reason } as const;
+}
+
+export function headingChanges(lines: string[], first: number, last: number, add: boolean) {
+  return shift(lines, first, last, add, false).changes;
+}
+
+export function allHeadingsChanges(lines: string[], add: boolean) {
+  return shift(lines, 0, lines.length - 1, add, true);
 }

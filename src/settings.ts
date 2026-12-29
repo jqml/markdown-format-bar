@@ -7,6 +7,7 @@ interface Swatch {
 
 export interface Settings {
   showBar: boolean;
+  headingScope: "line" | "all";
   reverseHeadings: boolean;
   menuText: boolean;
   menuHighlight: boolean;
@@ -95,6 +96,7 @@ export function sanitize(input: unknown): Settings {
   const data = record(input) ? input : {};
   return {
     showBar: data.showBar === true,
+    headingScope: data.headingScope === "all" ? "all" : "line",
     reverseHeadings: data.reverseHeadings === true,
     menuText: data.menuText !== false,
     menuHighlight: data.menuHighlight !== false,
@@ -173,6 +175,20 @@ export class FormatSettingsTab extends PluginSettingTab {
     });
     return [
       toggle("showBar", "Show formatting bar"),
+      {
+        name: "Default heading bar scope",
+        render: (row) => {
+          row.addDropdown((dropdown) =>
+            dropdown.addOption("line", "Current line / selection")
+              .addOption("all", "All headings in file")
+              .setValue(s.headingScope)
+              .onChange((value) => {
+                s.headingScope = value === "all" ? "all" : "line";
+                this.save();
+              }),
+          );
+        },
+      },
       toggle(
         "reverseHeadings",
         "Reverse heading buttons",

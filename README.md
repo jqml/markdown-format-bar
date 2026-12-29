@@ -6,11 +6,13 @@ Color text, highlight phrases, and adjust Markdown headings on desktop and mobil
 
 In editing mode, select a phrase or place the cursor in a word. Open the editor context menu and choose **Text color** or **Highlight**. Choose a swatch or use the native color input. Arrow keys move between swatches, Enter applies, and Escape or a tap outside dismisses the picker.
 
+In Live Preview, double-click a word inside a rendered color or highlight to format just that word. Right-click the rendered text with no selection to target the whole wrapper.
+
 With no selection inside an existing color or highlight, the action targets that entire layer. Select just part of it to change that part and keep both sides unchanged. Each enabled context menu picker is followed by a one-click **Remove text color** or **Remove highlight** action, even on plain text. Removing leaves the cursor at the end of the affected range.
 
 Applying a color or highlight clears the selection and moves the cursor beyond the closing tags and one existing space or tab. At line end the plugin adds one space so you can keep typing unstyled text. Adjacent punctuation stays in place.
 
-Choose **Show formatting bar** for a single row above each Markdown editor. **A** and **H** open the pickers. **H−** removes a hash and **H+** adds one. The **×** hides the bar everywhere. Reading view stays clear.
+Choose **Show formatting bar** for a single row above each Markdown editor. **A** and **H** open the pickers. **H−** removes a hash and **H+** adds one. Switch **Line** (current line or selection) to **All** (whole file) beside the heading buttons. This choice is saved across editors and can also be set under **Default heading bar scope**. The **×** hides the bar everywhere. Reading view stays clear.
 
 Under **Settings → Markdown Format Bar**, edit or reorder both text palettes and named highlights, reset recent colors, reverse the heading buttons, or choose which menu entries appear. Text colors use six hex digits. Highlights accept eight including opacity, with A6 added to six-digit colors.
 
@@ -29,8 +31,12 @@ Assign shortcuts under **Settings → Hotkeys**. No shortcuts are assigned autom
 | Remove highlight | remove-highlight |
 | Promote heading (remove #) | promote-heading |
 | Demote heading (add #) | demote-heading |
+| Promote all headings in file (remove #) | promote-all-headings |
+| Demote all headings in file (add #) | demote-all-headings |
 
-**Decrease heading level** with Promote (H2 → H1 → plain text). **Increase heading level** with Demote (plain text → H1 → H2, up to H6). These commands affect the current line or selected lines, skipping blank lines, YAML frontmatter, fenced code, and display math.
+**Decrease heading level** with Promote (H2 → H1 → plain text). **Increase heading level** with Demote (plain text → H1 → H2, up to H6). In a multiline selection containing headings, only headings shift. With no headings, Demote adds H1 to each eligible nonblank line.
+
+Whole-file commands shift existing hash headings in one undo step. Promotion preserves H1 and demotion stops at H6. Both scopes skip YAML frontmatter, fenced and indented code, and display math. Bar settings leave command behavior unchanged.
 
 ## Note format
 

@@ -166,3 +166,13 @@
   flex: 1 1 auto;
   min-height: 0;
 }
+
+.mfb-bar .mfb-scope {
+  font-size: var(--font-ui-smaller);
+  min-width: 3.5em;
+  color: var(--text-muted);
+}
+.mfb-bar .mfb-scope[aria-pressed="true"] {
+  color: var(--text-accent);
+  background: var(--background-modifier-hover);
+}

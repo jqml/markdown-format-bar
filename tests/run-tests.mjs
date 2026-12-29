@@ -26,7 +26,12 @@ class Plugin {
   registerEvent(ref) {
     this.refs.push(ref);
   }
+  registerDomEvent(owner, name, handler, options) {
+    owner.addEventListener(name, handler, options);
+    this.cleanup = () => owner.removeEventListener(name, handler, options);
+  }
   unload() {
+    this.cleanup();
     this.onunload();
     for (const ref of this.refs) events.delete(ref);
   }
@@ -58,7 +63,7 @@ async function unit(name) {
   return load(result.outputFiles[0].text);
 }
 
-const { format, active } = await unit("format");
+const { format, active, embedRange } = await unit("format");
 const red = "#c00000",
   blue = "#0070c0",
   yellow = "#FFF3A3A6",
@@ -197,8 +202,14 @@ function headings(s, add, first = 0, last = s.split("\n").length - 1) {
   return rows.join("\n");
 }
 assert.equal(headings("text\n## hello", false, 1, 1), "text\n# hello");
-assert.equal(headings("# a\ntext\n###### b", true), "## a\n# text\n###### b");
+assert.equal(headings("# a\ntext\n###### b", true), "## a\ntext\n###### b");
 assert.equal(headings("# a\ntext\n###### b", false), "a\ntext\n##### b");
+assert.equal(headings("#### TY4et", false), "### TY4et");
+assert.equal(headings("#### TY4et", true), "##### TY4et");
+assert.equal(headings("# Title", false), "Title");
+assert.equal(headings("Title", true), "# Title");
+assert.equal(headings("a\nb", true), "# a\n# b");
+assert.equal(headings("before\n###### full\n- item", true), "before\n###### full\n- item");
 const blocks =
   "---\n# key\n---\n\x60\x60\x60python\n# comment\n\x60\x60\x60\n~~~js\n# example\n~~~\n$$\n# math\n$$\n$$x$$\n";
 assert.equal(headings(blocks + "hello", true), blocks + "# hello");
@@ -208,6 +219,9 @@ pass("Headings, end stops and protected blocks");
 const { sanitize } = await unit("settings");
 const defaults = sanitize(null);
 assert.equal(defaults.showBar, false);
+assert.equal(defaults.headingScope, "line");
+assert.equal(sanitize({ headingScope: true }).headingScope, "line");
+assert.equal(sanitize({ headingScope: "all" }).headingScope, "all");
 assert.ok(defaults.menuText && defaults.menuHighlight && defaults.menuBar);
 assert.deepEqual(
   defaults.favoriteColors,
@@ -245,6 +259,7 @@ pass("Production bundle " + Buffer.byteLength(code) + " bytes, Obsidian only");
 
 const { window } = new JSDOM("<!doctype html><body></body>");
 const doc = window.document;
+globalThis.activeDocument = doc;
 const proto = window.HTMLElement.prototype;
 proto.createEl = function (tag) {
   const el = doc.createElement(tag);
@@ -345,7 +360,7 @@ function menu() {
 }
 await plugin.onload();
 bars(0);
-assert.equal(commands.size, 9);
+assert.equal(commands.size, 11);
 function settingToggle(name, value) {
   const definition = plugin.tab.getSettingDefinitions().find((row) => row.name === name);
   definition.render({
@@ -540,6 +555,193 @@ assert.equal(editor.source, "# changed");
 commands.get("promote-heading").editorCallback(editor);
 assert.equal(editor.source, "changed");
 pass("Menu, selection snapshot, picker, keyboard, pointer and commands");
+const content = views[0].contentEl.createDiv();
+content.className = "cm-content";
+const embed = content.createSpan();
+embed.className = "cm-html-embed";
+embed.setAttribute("contenteditable", "false");
+const after = doc.createTextNode(" analyst");
+content.append(after);
+const before = "First line\n- Bank of America   ";
+const selection = doc.getSelection();
+const colored = word => span(word, "#ff0000");
+function render(html, word = "Summer", offset = 0) {
+  select(before + html + after.data, 15);
+  embed.replaceChildren(doc.importNode(JSDOM.fragment(html), true));
+  editor.cm.contentDOM = content;
+  editor.cm.posAtDOM = node => {
+    if (node === embed) return before.length + offset;
+    if (node === after) return before.length + html.length;
+    throw new Error("Unknown node");
+  };
+  selection.removeAllRanges();
+  const node = embed.querySelector("span, font")?.firstChild ?? embed.firstChild.firstChild;
+  if (word) {
+    const index = node.data.indexOf(word);
+    selection.setBaseAndExtent(node, index, node, index + word.length);
+  }
+  return node;
+}
+function expectWidget(html) {
+  assert.equal(editor.source, before + html + after.data);
+  assert.ok(selection.isCollapsed);
+}
+const summer = colored("Summer");
+const siblings = "<mark>" + summer + colored("Fall") + "</mark>";
+const fall = siblings.indexOf("Fall");
+assert.deepEqual(embedRange(siblings, 0, "SummerFall", 6, 10), { from: fall, to: fall + 4 });
+assert.deepEqual(embedRange(summer + summer, summer.length, "Summer", 0, 6, summer.length),
+  { from: summer.indexOf("Summer"), to: summer.indexOf("Summer") + 6 });
+for (const offset of [-1, 0, 1, summer.length]) {
+  render(summer, "Summer", offset);
+  menu()["Remove text color"]();
+  expectWidget("Summer");
+  assert.equal(selection.rangeCount, 0);
+}
+render(summer);
+find(".mfb-text").click();
+find('[title="#0070c0"]').click();
+expectWidget(span("Summer", blue));
+render(summer);
+menu().Highlight();
+find('[title="Yellow"]').click();
+expectWidget(mark(summer));
+render(mark("Summer"));
+commands.get("remove-highlight").editorCallback(editor, views[0]);
+expectWidget("Summer");
+render(mark("Summer"));
+menu()["Text color"]();
+find('[title="#0070c0"]').click();
+expectWidget(mark(span("Summer", blue)));
+const phrase = colored("hello world test");
+render(phrase, "world");
+menu()["Remove text color"]();
+expectWidget(colored("hello ") + "world" + colored(" test"));
+render(phrase, "world");
+menu()["Text color"]();
+find('[title="#0070c0"]').click();
+expectWidget(colored("hello ") + span("world", blue) + colored(" test"));
+const nested = "<mark>" + colored("hello world") + "</mark>";
+render(nested, "world");
+menu()["Remove text color"]();
+expectWidget("<mark>" + colored("hello ") + "world</mark>");
+render(nested, "world");
+menu()["Remove highlight"]();
+expectWidget("<mark>" + colored("hello ") + "</mark>" + colored("world"));
+const node = render(summer);
+selection.setBaseAndExtent(node, 0, after, 1);
+editor.cm.posAtDOM = () => { throw new Error("No position"); };
+editor.cm.posAtCoords = () => before.length;
+menu()["Remove text color"]();
+expectWidget("Summer");
+const rightClick = () => embed.firstChild.dispatchEvent(new window.MouseEvent("contextmenu"));
+render(summer, null);
+rightClick();
+menu()["Remove text color"]();
+expectWidget("Summer");
+render(summer, null);
+menu()["Remove text color"]();
+expectWidget(summer);
+editor.end = 19;
+rightClick();
+menu()["Remove text color"]();
+expectWidget(summer);
+render(summer, null);
+rightClick();
+const now = Date.now;
+try {
+  Date.now = () => now() + 1000;
+  menu()["Remove text color"]();
+} finally {
+  Date.now = now;
+}
+expectWidget(summer);
+render(summer);
+editor.source = colored("Other");
+editor.start = editor.end = editor.source.indexOf("Other");
+menu()["Remove text color"]();
+assert.equal(editor.source, colored("Other"));
+assert.match(notices.pop(), /expand the HTML/);
+selection.removeAllRanges();
+content.remove();
+pass("Live Preview native ranges, nested and partial edits, right-click priority and cleanup");
+
+let transactions = 0;
+editor.transaction = ({ changes }) => {
+  transactions++;
+  const rows = editor.source.split("\n");
+  for (const {from, to, text} of changes) {
+    rows[from.line] = rows[from.line].slice(0, from.ch) + text + rows[from.line].slice(to.ch);
+  }
+  editor.source = rows.join("\n");
+};
+const body = blocks + "    # code\n\t## code\nbody\n- bullet\n> # quote\n";
+const file = body + "# Title\nparagraph\n### Middle\n###### End";
+const promoted = body + "# Title\nparagraph\n## Middle\n##### End";
+const demoted = body + "## Title\nparagraph\n#### Middle\n###### End";
+const promote = commands.get("promote-all-headings");
+const demote = commands.get("demote-all-headings");
+assert.equal(promote.name, "Promote all headings in file (remove #)");
+assert.equal(demote.name, "Demote all headings in file (add #)");
+for (const [command, expected] of [[promote, promoted], [demote, demoted]]) {
+  select(file, 0);
+  const prev = transactions;
+  command.editorCallback(editor);
+  assert.equal(editor.source, expected);
+  assert.equal(transactions, prev + 1);
+}
+for (const [command, title, message] of [
+  [promote, "", "No headings in this file."],
+  [promote, "# One", "All headings are already at H1."],
+  [demote, "###### Six", "All headings are already at H6."],
+]) {
+  select(body + title, 0);
+  command.editorCallback(editor);
+  assert.equal(notices.pop(), message);
+  assert.equal(transactions, 2);
+}
+const scope = find(".mfb-scope");
+const plus = find('[data-add="true"]'), minus = find('[data-add="false"]');
+assert.equal(scope.textContent, "Line");
+assert.equal(scope.getAttribute("aria-pressed"), "false");
+scope.click();
+await plugin.pending;
+assert.equal(saved.headingScope, "all");
+assert.equal(count('.mfb-scope[aria-pressed="true"]'), 2);
+assert.equal(scope.textContent, "All");
+assert.equal(plus.title, demote.name);
+assert.equal(minus.getAttribute("aria-label"), promote.name);
+select(file, 0);
+minus.click();
+assert.equal(editor.source, promoted);
+select(file, 0);
+plus.click();
+assert.equal(editor.source, demoted);
+assert.equal(transactions, 4);
+settingToggle("Reverse heading buttons", true);
+assert.equal(plus.title, promote.name);
+select(file, 0);
+plus.click();
+assert.equal(editor.source, promoted);
+settingToggle("Reverse heading buttons", false);
+plugin.tab.getSettingDefinitions().find(row => row.name === "Default heading bar scope").render({
+  addDropdown(cb) {
+    cb({
+      addOption() { return this; },
+      setValue(value) { assert.equal(value, "all"); return this; },
+      onChange(fn) { fn("line"); },
+    });
+  },
+});
+assert.equal(scope.textContent, "Line");
+assert.equal(plus.title, "Demote heading (add #)");
+select("#### TY4et\n## Other", 0);
+plus.click();
+assert.equal(editor.source, "##### TY4et\n## Other");
+minus.click();
+assert.equal(editor.source, "#### TY4et\n## Other");
+pass("Whole-file commands, protected blocks, notices, single transactions and live scope");
+
 find(".mfb-text").click();
 assert.ok(tracked.size);
 plugin.unload();

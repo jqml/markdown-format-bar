@@ -1,27 +1,87 @@
 import { Editor, MarkdownView, Menu, Notice, Plugin } from "obsidian";
-import { active, caretTarget, format, Kind } from "./format";
-import { headingChanges } from "./headings";
+import { active, caretTarget, embedRange, format, Kind } from "./format";
+import { allHeadingsChanges, headingChanges } from "./headings";
 import { FormatSettingsTab, sanitize } from "./settings";
 import { button, labels, picker, removeLabels } from "./picker";
 
 const noTarget = "Select text or place the cursor inside a word.";
 const kinds: Kind[] = ["text", "highlight"];
-function snapshot(editor: Editor) {
-  return {
-    editor,
-    source: editor.getValue(),
-    from: editor.posToOffset(editor.getCursor("from")),
-    to: editor.posToOffset(editor.getCursor("to")),
+function widget(node: Node | null) {
+  if (!node) return null;
+  const isElement = (value: Node): value is Element => value.nodeType === 1;
+  return (isElement(node) ? node : node.parentElement)?.closest(".cm-html-embed");
+}
+
+function snapshot(editor: Editor, host?: HTMLElement, clicked?: Element) {
+  const source = editor.getValue();
+  const from = editor.posToOffset(editor.getCursor("from"));
+  const to = editor.posToOffset(editor.getCursor("to"));
+  const target = { editor, source, from, to, host, unresolved: false };
+  const cm = (editor as Editor & { cm?: {
+    contentDOM?: HTMLElement;
+    posAtDOM?(node: Node): number;
+    posAtCoords?(point: { x: number; y: number }): number | null;
+  } }).cm;
+  if (!host || !cm) return target;
+  const doc = host.ownerDocument;
+  const sel = doc.getSelection();
+  const range = sel?.rangeCount && !sel.isCollapsed ? sel.getRangeAt(0) : null;
+  const root = cm.contentDOM ?? host;
+  const selected = range && widget(range.startContainer);
+  const embed = selected && root.contains(selected) ? selected : from === to ? clicked : null;
+  if (!embed || !host.contains(embed) || !root.contains(embed)) return target;
+  const text = (embed.textContent ?? "").replace(/^\n+|\n+$/g, "");
+  let start = 0, end = text.length;
+  if (range && embed === selected) {
+    const prefix = doc.createRange();
+    prefix.setStart(embed, 0);
+    const length = (node: Node, offset: number) => {
+      prefix.setEnd(node, offset);
+      return prefix.toString().replace(/^\n+|\n+$/g, "").length;
+    };
+    start = length(range.startContainer, range.startOffset);
+    if (embed.contains(range.endContainer)) end = length(range.endContainer, range.endOffset);
+    else {
+      // WebKit can include whitespace just beyond the widget on double-click.
+      const tail = range.cloneRange();
+      tail.setStartAfter(embed);
+      if (tail.toString().trim()) return target;
+    }
+  }
+  const position = (node: Node | null) => {
+    try {
+      return node ? cm.posAtDOM?.(node) : undefined;
+    } catch {
+      return undefined;
+    }
   };
+  const edge = position(embed.nextSibling);
+  const resolve = (pos?: number | null) =>
+    pos == null ? null : embedRange(source, pos, text, start, end, edge);
+  let mapped = resolve(position(embed));
+  if (!mapped && cm.posAtCoords) {
+    const rect = embed.getBoundingClientRect();
+    mapped = resolve(cm.posAtCoords({ x: rect.left, y: rect.top + rect.height / 2 }));
+  }
+  // An unsupported widget must never redirect an edit to a stale caret.
+  return mapped ? { ...target, ...mapped } : { ...target, unresolved: true };
 }
 type Target = ReturnType<typeof snapshot>;
 
-function heading(editor: Editor, add: boolean) {
-  const start = editor.getCursor("from"),
-    end = editor.getCursor("to");
+function headingLabel(add: boolean, all: boolean) {
+  const scope = all ? "all headings in file" : "heading";
+  return add ? `Demote ${scope} (add #)` : `Promote ${scope} (remove #)`;
+}
+
+function heading(editor: Editor, add: boolean, all = false) {
+  const lines = editor.getValue().split("\n");
+  const start = editor.getCursor("from"), end = editor.getCursor("to");
   const last = end.ch === 0 && end.line > start.line ? end.line - 1 : end.line;
-  const changes = headingChanges(editor.getValue().split("\n"), start.line, last, add);
+  const { changes, reason } = all ? allHeadingsChanges(lines, add)
+    : { changes: headingChanges(lines, start.line, last, add), reason: null };
   if (changes.length) editor.transaction({ changes });
+  else if (reason) new Notice(reason === "none" ? "No headings in this file."
+    : `All headings are already at ${reason === "min" ? "H1" : "H6"}.`);
   editor.focus();
 }
 
@@ -59,11 +119,14 @@ function refresh(target: Target, kind: Kind): Target | null {
     const updated = caretTarget(next, from + shift, kind);
     if (!updated || updated.from !== left + shift || updated.to !== right + shift) return null;
   }
-  return { editor, source: next, from: from + shift, to: to + shift };
+  return { ...target, source: next, from: from + shift, to: to + shift };
 }
 
 function commit(target: Target, result: NonNullable<ReturnType<typeof format>>, applying: boolean) {
   const { editor, source } = target;
+  const sel = target.host?.ownerDocument.getSelection();
+  const anchor = sel && widget(sel.anchorNode);
+  if (anchor && target.host?.contains(anchor)) sel.removeAllRanges();
   let next = result.source;
   let cursor = result.to;
   if (applying) {
@@ -73,7 +136,8 @@ function commit(target: Target, result: NonNullable<ReturnType<typeof format>>, 
     const following = /[ \t\p{P}\p{S}]/uy;
     following.lastIndex = cursor;
     if (next[cursor] !== "<" && following.test(next)) cursor = following.lastIndex;
-    else {
+    // Splitting a layer can leave a styled suffix immediately after the edit.
+    else if (!/^<(?:span|mark|font)\b/i.test(next.slice(cursor, cursor + 6))) {
       next = next.slice(0, cursor) + " " + next.slice(cursor);
       cursor++;
     }
@@ -116,7 +180,7 @@ export default class MarkdownFormatBar extends Plugin {
         name: text ? "Apply text color" : "Apply highlight color",
         editorCallback: (editor, info) => {
           this.open(
-            snapshot(editor),
+            snapshot(editor, info instanceof MarkdownView ? info.containerEl : undefined),
             kind,
             info instanceof MarkdownView ? info.containerEl : activeDocument.body,
           );
@@ -125,15 +189,15 @@ export default class MarkdownFormatBar extends Plugin {
       this.addCommand({
         id: text ? "apply-last-text-color" : "apply-last-highlight-color",
         name: text ? "Apply last-used text color" : "Apply last-used highlight color",
-        editorCallback: (editor) => {
-          this.apply(snapshot(editor), kind, this.last(kind));
+        editorCallback: (editor, info) => {
+          this.apply(snapshot(editor, info instanceof MarkdownView ? info.containerEl : undefined), kind, this.last(kind));
         },
       });
       this.addCommand({
         id: text ? "remove-text-color" : "remove-highlight",
         name: removeLabels[kind],
-        editorCallback: (editor) => {
-          this.apply(snapshot(editor), kind, null);
+        editorCallback: (editor, info) => {
+          this.apply(snapshot(editor, info instanceof MarkdownView ? info.containerEl : undefined), kind, null);
         },
       });
     }
@@ -151,10 +215,28 @@ export default class MarkdownFormatBar extends Plugin {
         heading(e, true);
       },
     });
+    for (const add of [false, true]) {
+      this.addCommand({
+        id: add ? "demote-all-headings" : "promote-all-headings",
+        name: headingLabel(add, true),
+        editorCallback: (editor) => {
+          heading(editor, add, true);
+        },
+      });
+    }
+    let recent: { target: Element; time: number } | undefined;
+    const doc = activeDocument;
+    this.registerDomEvent(doc, "contextmenu", (event) => {
+      const win = doc.defaultView;
+      const target = win && event.target instanceof win.Node && widget(event.target);
+      recent = target ? { target, time: Date.now() } : undefined;
+    }, true);
     const ws = this.app.workspace;
     this.registerEvent(
       ws.on("editor-menu", (menu, editor, info) => {
-        this.menu(menu, editor, info instanceof MarkdownView ? info.containerEl : activeDocument.body);
+        const clicked = recent && Date.now() - recent.time < 500 ? recent.target : undefined;
+        recent = undefined;
+        this.menu(menu, editor, info instanceof MarkdownView ? info.containerEl : undefined, clicked);
       }),
     );
     this.registerEvent(
@@ -205,6 +287,10 @@ export default class MarkdownFormatBar extends Plugin {
   private apply(target: Target, kind: Kind, color: string | null) {
     this.closePicker?.();
     if (this.stopped) return;
+    if (target.unresolved) {
+      new Notice("Click to expand the HTML, then select the text again.");
+      return;
+    }
     const current = refresh(target, kind);
     if (!current) {
       new Notice("Text changed. Select it again to format it.");
@@ -256,11 +342,11 @@ export default class MarkdownFormatBar extends Plugin {
     };
   }
 
-  private menu(menu: Menu, editor: Editor, host: HTMLElement) {
+  private menu(menu: Menu, editor: Editor, host?: HTMLElement, clicked?: Element) {
     const { menuText, menuHighlight, menuBar, showBar } = this.prefs;
     if (!menuText && !menuHighlight && !menuBar) return;
     const enabled = kinds.filter((k) => (k === "text" ? menuText : menuHighlight));
-    const target = snapshot(editor);
+    const target = snapshot(editor, host, clicked);
     menu.addSeparator();
     for (const kind of enabled) {
       menu.addItem((item) =>
@@ -268,7 +354,7 @@ export default class MarkdownFormatBar extends Plugin {
           .setTitle(labels[kind])
           .setIcon(kind === "text" ? "baseline" : "highlighter")
           .onClick(() => {
-            this.open(target, kind, host);
+            this.open(target, kind, host ?? activeDocument.body);
           }),
       );
       menu.addItem((item) =>
@@ -302,9 +388,13 @@ export default class MarkdownFormatBar extends Plugin {
         if (view.contentEl.previousElementSibling !== bar) view.contentEl.before(bar);
         bar.style.setProperty("--mfb-text", this.prefs.lastText);
         bar.style.setProperty("--mfb-highlight", this.prefs.lastHighlight);
+        const all = this.prefs.headingScope === "all";
+        const scope = bar.querySelector(".mfb-scope")!;
+        scope.textContent = all ? "All" : "Line";
+        scope.setAttribute("aria-pressed", String(all));
         for (const control of Array.from(bar.querySelectorAll("button[data-add]"))) {
           const adds = (control.getAttribute("data-add") === "true") !== this.prefs.reverseHeadings;
-          const label = adds ? "Demote heading (add #)" : "Promote heading (remove #)";
+          const label = headingLabel(adds, all);
           control.setAttribute("title", label);
           control.setAttribute("aria-label", label);
         }
@@ -324,17 +414,21 @@ export default class MarkdownFormatBar extends Plugin {
     controls.className = "mfb-controls";
     for (const kind of kinds) {
       const swatch = button(controls, labels[kind], kind === "text" ? "A" : "H", () => {
-        this.open(snapshot(view.editor), kind, view.containerEl, swatch);
+        this.open(snapshot(view.editor, view.containerEl), kind, view.containerEl, swatch);
       });
       swatch.className = "mfb-" + kind;
     }
     controls.createSpan();
     for (const add of [false, true]) {
       const control = button(controls, "", add ? "H+" : "H−", () => {
-        heading(view.editor, add !== this.prefs.reverseHeadings);
+        heading(view.editor, add !== this.prefs.reverseHeadings, this.prefs.headingScope === "all");
       });
       control.dataset.add = String(add);
     }
+    button(controls, "Adjust all headings in file", "", () => {
+      this.prefs.headingScope = this.prefs.headingScope === "all" ? "line" : "all";
+      this.save();
+    }).className = "mfb-scope";
     button(bar, "Hide formatting bar", "×", () => {
       this.toggle();
       view.editor.focus();

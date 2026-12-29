@@ -132,6 +132,31 @@ function parse(line: string) {
   return { runs, layers };
 }
 
+// DOM Range and editor offsets both count UTF-16 units. At a boundary
+// between runs, start in the next run but end in the previous one.
+export function embedRange(source: string, pos: number, text: string, start: number, end: number, edge?: number) {
+  if (!text || pos < 0 || pos > source.length || start >= end) return null;
+  const base = source.lastIndexOf("\n", pos - 1) + 1;
+  const newline = source.indexOf("\n", pos);
+  const line = source.slice(base, newline < 0 ? undefined : newline);
+  const { layers, runs } = parse(line);
+  const at = pos - base;
+  const rank = (layer: Layer) => edge === base + layer.end ? -1 : Math.abs(layer.start - at);
+  const candidates = layers.filter(l => l.start <= at + 1 && l.end >= at - 1);
+  for (const layer of candidates.sort((a, b) => rank(a) - rank(b))) {
+    let visible = "", from = -1, to = -1;
+    for (const run of runs) {
+      if (run.opaque || !run.path.includes(layer)) continue;
+      const offset = base + run.start - visible.length;
+      visible += line.slice(run.start, run.end);
+      if (from < 0 && start < visible.length) from = offset + start;
+      if (to < 0 && end <= visible.length) to = offset + end;
+    }
+    if (visible === text && from >= 0 && to > from) return { from, to };
+  }
+  return null;
+}
+
 function adjacent(line: string, layers: Layer[], pos: number, kind?: Kind) {
   let end = pos;
   if (/[ \t]/.test(line.charAt(end - 1))) end--;
