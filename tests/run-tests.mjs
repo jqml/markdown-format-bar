@@ -877,5 +877,189 @@ assert.equal(events.size, 0);
 assert.equal(tracked.size, 0);
 bars(0);
 assert.equal(popup(), null);
-window.close();
 pass("Unload removes bars, picker and listeners");
+
+function organizerFixture() {
+  const mounts = new Map();
+  const organizer = {
+    version: 1, enabled: true, visible: false, registrations: 0, removals: 0,
+    isHosting(id) { return this.enabled && this.section?.id === id; },
+    isVisible() { return this.visible; },
+    registerSection(section) {
+      this.registrations++;
+      this.section = section;
+      return () => {
+        this.removals++;
+        this.clear();
+        this.section = undefined;
+      };
+    },
+    clear() {
+      for (const dispose of mounts.values()) dispose();
+    },
+    mount(view, ctx = { placement: "top", compact: false }) {
+      const box = doc.body.createDiv();
+      box.className = ctx.compact ? "bo-popover" : "bo-section";
+      const cleanup = this.section.render(view, box, ctx);
+      const row = box.querySelector(".mfb-controls.mfb-hosted");
+      assert.ok(row);
+      mounts.set(row, () => {
+        box.remove();
+        cleanup();
+        mounts.delete(row);
+      });
+      return row;
+    },
+  };
+  return organizer;
+}
+
+await plugin.pending;
+saved = { showBar: true };
+const host = organizerFixture();
+const delegated = [];
+const guest = new Bar();
+guest.app = {
+  workspace: plugin.app.workspace,
+  plugins: { plugins: { "bar-organizer": { api: host } } },
+  commands: { executeCommandById(id) {
+    delegated.push(id);
+    host.visible = !host.visible;
+    return true;
+  } },
+};
+await guest.onload();
+bars(0);
+events.get("bar-organizer:ready")(host);
+assert.equal(host.registrations, 1);
+const { render: renderSection, ...metadata } = host.section;
+assert.equal(typeof renderSection, "function");
+assert.deepEqual(metadata, {
+  id: "markdown-format-bar", label: "Format", icon: "highlighter", order: 10, modes: ["source"],
+});
+menu()["Show formatting bar"]();
+assert.ok(menu()["Hide formatting bar"]);
+commands.get("toggle-format-bar").callback();
+assert.deepEqual(delegated, Array(2).fill("bar-organizer:toggle-bar"));
+assert.equal(guest.prefs.showBar, true);
+bars(0);
+pass("Already active Organizer registers once and owns visibility, menu and command");
+
+host.visible = true;
+const rows = views.map(view => host.mount(view));
+assert.equal(rows[0].textContent, "AHH−H+LineH#");
+assert.equal(count(".mfb-hosted > span"), 2);
+Object.assign(guest.prefs, {
+  lastText: "#112233", lastHighlight: "#66778899", headingScope: "all", reverseHeadings: true,
+});
+guest.save();
+for (const row of rows) {
+  assert.equal(row.style.getPropertyValue("--mfb-text"), "#112233");
+  assert.equal(row.style.getPropertyValue("--mfb-highlight"), "#66778899");
+  assert.equal(row.querySelector(".mfb-scope").textContent, "All");
+  assert.equal(row.querySelector(".mfb-scope").getAttribute("aria-pressed"), "true");
+  assert.equal(row.querySelector('[data-add="true"]').title, "Promote all headings in file (remove #)");
+  assert.equal(row.querySelector('[data-add="false"]').title, "Demote all headings in file (add #)");
+}
+host.clear();
+assert.equal(guest.hosted.size, 0);
+guest.prefs.reverseHeadings = false;
+guest.prefs.headingScope = "line";
+guest.save();
+assert.equal(rows[0].querySelector(".mfb-scope").textContent, "All");
+pass("Live swatches, scope and reversed tooltips across split views with disposal");
+
+for (const kind of ["text", "highlight", "levels"]) {
+  select("# hello world", 2, 7);
+  const order = [];
+  const row = host.mount(views[0], {
+    compact: true, placement: kind === "text" ? "status" : "header",
+    closePopover() {
+      order.push("close");
+      assert.equal(popup(), null);
+      host.clear();
+      editor.start = editor.end = 0;
+    },
+  });
+  if (kind === "text") {
+    row.querySelector('[data-add="true"]').click();
+    assert.equal(editor.source, "## hello world");
+    row.querySelector('[data-add="false"]').click();
+    assert.equal(editor.source, "# hello world");
+    row.querySelector(".mfb-scope").click();
+    assert.equal(row.querySelector(".mfb-scope").textContent, "All");
+    assert.deepEqual(order, []);
+  }
+  const originalOffset = editor.posToOffset;
+  editor.posToOffset = (pos) => {
+    order.push("offset");
+    return originalOffset(pos);
+  };
+  const btn = row.querySelector(".mfb-" + kind);
+  btn.getBoundingClientRect = () => {
+    order.push("rect");
+    return new window.DOMRect(137, 75, 30, 28);
+  };
+  btn.click();
+  editor.posToOffset = originalOffset;
+  assert.deepEqual(order, kind === "levels" ? ["offset", "rect", "close"] : ["offset", "offset", "rect", "close"]);
+  assert.equal(guest.hosted.size, 0);
+  assert.equal(popup().style.left, "137px");
+  assert.equal(popup().style.top, "109px");
+  assert.equal(popup().classList.contains("mfb-heading-panel"), kind === "levels");
+  events.get("file-open")();
+}
+pass("Compact taps keep heading adjustments open and transfer picker anchors before disposal");
+
+host.enabled = false;
+events.get("bar-organizer:change")(host);
+bars(2);
+host.enabled = true;
+events.get("bar-organizer:change")(host);
+bars(0);
+events.get("bar-organizer:unload")(host);
+bars(2);
+guest.unload();
+bars(0);
+await guest.pending;
+const late = new Bar();
+late.app = plugin.app;
+await late.onload();
+bars(2);
+const lateHost = organizerFixture();
+events.get("bar-organizer:ready")(lateHost);
+bars(0);
+lateHost.mount(views[0]);
+late.unload();
+assert.equal(lateHost.removals, 1);
+assert.equal(late.hosted.size, 0);
+assert.equal(late.organizer, undefined);
+assert.equal(count(".mfb-hosted"), 0);
+assert.equal(events.size, 0);
+assert.equal(tracked.size, 0);
+bars(0);
+pass("Section disable, re-enable, Organizer unload, late docking and guest unload");
+
+saved = { showBar: false };
+const loading = organizerFixture();
+loading.enabled = false;
+const early = new Bar();
+early.app = {
+  workspace: plugin.app.workspace,
+  plugins: { plugins: { "bar-organizer": { api: loading } } },
+};
+await early.onload();
+bars(0);
+assert.ok(menu()["Show formatting bar"]);
+loading.enabled = true;
+loading.visible = true;
+events.get("bar-organizer:ready")(loading);
+assert.equal(loading.registrations, 1);
+assert.ok(menu()["Hide formatting bar"]);
+events.get("bar-organizer:unload")();
+bars(0);
+assert.ok(menu()["Show formatting bar"]);
+early.unload();
+assert.equal(events.size, 0);
+pass("Pending Organizer activation preserves a hidden standalone preference");
+window.close();

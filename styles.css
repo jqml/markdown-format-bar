@@ -27,7 +27,7 @@
   margin-inline: 4px;
 }
 
-.mfb-bar button,
+:is(.mfb-bar, .mfb-hosted) button,
 .mfb-picker button {
   touch-action: manipulation;
   font-size: var(--font-ui-small);
@@ -49,13 +49,13 @@
   color: var(--text-muted);
   font-size: 18px;
 }
-.mfb-bar .mfb-text {
+.mfb-controls .mfb-text {
   box-shadow: inset 0 -3px var(--mfb-text);
 }
-.mfb-bar .mfb-highlight {
+.mfb-controls .mfb-highlight {
   box-shadow: inset 0 -6px var(--mfb-highlight);
 }
-.mfb-bar button:hover,
+:is(.mfb-bar, .mfb-hosted) button:hover,
 .mfb-footer button:hover {
   background: var(--background-modifier-hover);
 }
@@ -99,7 +99,7 @@
   outline-offset: 1px;
 }
 .mfb-picker :focus-visible,
-.mfb-bar button:focus-visible {
+:is(.mfb-bar, .mfb-hosted) button:focus-visible {
   outline: 2px solid var(--interactive-accent);
   outline-offset: 1px;
 }
@@ -134,7 +134,7 @@
 }
 
 @media (pointer: coarse) {
-  .mfb-bar button,
+  :is(.mfb-bar, .mfb-hosted) button,
   .mfb-footer button {
     min-width: 36px;
     height: 36px;
@@ -167,12 +167,12 @@
   min-height: 0;
 }
 
-.mfb-bar .mfb-scope {
+.mfb-controls .mfb-scope {
   font-size: var(--font-ui-smaller);
   min-width: 3.5em;
   color: var(--text-muted);
 }
-.mfb-bar .mfb-scope[aria-pressed="true"] {
+.mfb-controls .mfb-scope[aria-pressed="true"] {
   color: var(--text-accent);
   background: var(--background-modifier-hover);
 }

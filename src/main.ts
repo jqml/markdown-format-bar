@@ -1,5 +1,6 @@
+import type { BarOrganizerApi, BarSectionContext } from "./organizer";
 import { headingPanel } from "./heading-panel";
-import { Editor, MarkdownView, Menu, Notice, Plugin } from "obsidian";
+import { App, Editor, MarkdownView, Menu, Notice, Plugin } from "obsidian";
 import { active, caretTarget, embedRange, format, Kind } from "./format";
 import { allHeadingsChanges, shiftHeadings } from "./headings";
 import { FormatSettingsTab, sanitize } from "./settings";
@@ -154,6 +155,9 @@ function commit(target: Target, result: NonNullable<ReturnType<typeof format>>, 
 
 export default class MarkdownFormatBar extends Plugin {
   private prefs = sanitize(null);
+  private organizer?: BarOrganizerApi;
+  private unregister?: () => void;
+  private hosted = new Set<HTMLElement>();
   private bars = new Map<MarkdownView, HTMLElement>();
   private closePicker?: () => void;
   private pending = Promise.resolve();
@@ -161,7 +165,9 @@ export default class MarkdownFormatBar extends Plugin {
 
   async onload() {
     this.stopped = false;
-    this.prefs = sanitize(await this.loadData());
+    const data: unknown = await this.loadData();
+    if (this.stopped) return;
+    this.prefs = sanitize(data);
     this.addSettingTab(
       new FormatSettingsTab(this, this.prefs, () => {
         this.save();
@@ -263,12 +269,59 @@ export default class MarkdownFormatBar extends Plugin {
         this.sync();
       }),
     );
+    this.registerEvent(ws.on("bar-organizer:ready", api => { this.attach(api); }));
+    this.registerEvent(ws.on("bar-organizer:change", api => {
+      if (api === this.organizer) this.sync();
+    }));
+    this.registerEvent(ws.on("bar-organizer:unload", api => {
+      if (api && api !== this.organizer) return;
+      this.detach();
+      this.sync();
+    }));
+    const api = (this.app as App & {
+      plugins?: { plugins?: Record<string, { api?: BarOrganizerApi }> };
+    }).plugins?.plugins?.["bar-organizer"]?.api;
+    if (api) this.attach(api);
     ws.onLayoutReady(() => {
       this.sync();
     });
   }
 
+  private attach(api: BarOrganizerApi) {
+    if (this.stopped || api.version !== 1) return;
+    if (api !== this.organizer) {
+      this.detach();
+      this.organizer = api;
+      this.unregister = api.registerSection({
+        id: "markdown-format-bar",
+        label: "Format",
+        icon: "highlighter",
+        order: 10,
+        modes: ["source"],
+        render: (view, container, ctx) => {
+          const controls = this.createControls(view, container, ctx);
+          this.hosted.add(controls);
+          this.updateControls(controls);
+          return () => { this.hosted.delete(controls); };
+        },
+      });
+    }
+    this.sync();
+  }
+
+  private detach() {
+    this.unregister?.();
+    this.unregister = undefined;
+    this.organizer = undefined;
+    this.hosted.clear();
+  }
+
+  private isHosted() {
+    return Boolean(this.organizer?.isHosting("markdown-format-bar"));
+  }
+
   onunload() {
+    this.detach();
     this.stopped = true;
     this.closePicker?.();
     this.sync();
@@ -284,6 +337,12 @@ export default class MarkdownFormatBar extends Plugin {
   }
 
   private toggle() {
+    if (this.isHosted()) {
+      (this.app as App & {
+        commands?: { executeCommandById?: (id: string) => boolean };
+      }).commands?.executeCommandById?.("bar-organizer:toggle-bar");
+      return;
+    }
     this.prefs.showBar = !this.prefs.showBar;
     this.save();
   }
@@ -319,18 +378,18 @@ export default class MarkdownFormatBar extends Plugin {
     }
   }
 
-  private anchorPoint(editor: Editor, host: HTMLElement, from: number, anchor?: HTMLElement) {
+  private anchorPoint(editor: Editor, host: HTMLElement, from: number, anchor?: DOMRect) {
     // CM6 provides viewport coordinates even after a context menu takes focus.
     const cm = (editor as Editor & { cm?: { coordsAtPos(offset: number): DOMRect | null } }).cm;
-    return anchor?.getBoundingClientRect() ??
+    return anchor ??
       cm?.coordsAtPos?.(from) ??
       host.querySelector(".cm-cursor")?.getBoundingClientRect() ??
       host.getBoundingClientRect();
   }
 
-  private openLevels(editor: Editor, host: HTMLElement, anchor?: HTMLElement) {
+  private openLevels(editor: Editor, host: HTMLElement, anchor?: DOMRect, from = editor.posToOffset(editor.getCursor("from"))) {
     this.closePicker?.();
-    const point = this.anchorPoint(editor, host, editor.posToOffset(editor.getCursor("from")), anchor);
+    const point = this.anchorPoint(editor, host, from, anchor);
     const dispose = headingPanel(host.ownerDocument, point, editor, this.prefs.allowHeadingOverflow, focus => {
       this.closePicker?.();
       if (focus) editor.focus();
@@ -341,7 +400,7 @@ export default class MarkdownFormatBar extends Plugin {
     };
   }
 
-  private open(target: Target, kind: Kind, host: HTMLElement, anchor?: HTMLElement) {
+  private open(target: Target, kind: Kind, host: HTMLElement, anchor?: DOMRect) {
     this.closePicker?.();
     const { editor, source, from, to } = target;
     const doc = host.ownerDocument;
@@ -393,7 +452,7 @@ export default class MarkdownFormatBar extends Plugin {
     if (menuBar)
       menu.addItem((item) =>
         item
-          .setTitle(showBar ? "Hide formatting bar" : "Show formatting bar")
+          .setTitle((this.isHosted() ? this.organizer?.isVisible() : showBar) ? "Hide formatting bar" : "Show formatting bar")
           .setIcon("panel-top")
           .onClick(() => {
             this.toggle();
@@ -401,27 +460,32 @@ export default class MarkdownFormatBar extends Plugin {
       );
   }
 
+  private updateControls(bar: HTMLElement) {
+    bar.style.setProperty("--mfb-text", this.prefs.lastText);
+    bar.style.setProperty("--mfb-highlight", this.prefs.lastHighlight);
+    const all = this.prefs.headingScope === "all";
+    const scope = bar.querySelector(".mfb-scope")!;
+    scope.textContent = all ? "All" : "Line";
+    scope.setAttribute("aria-pressed", String(all));
+    for (const control of Array.from(bar.querySelectorAll("button[data-add]"))) {
+      const adds = (control.getAttribute("data-add") === "true") !== this.prefs.reverseHeadings;
+      const label = headingLabel(adds, all);
+      control.setAttribute("title", label);
+      control.setAttribute("aria-label", label);
+    }
+  }
+
   private sync() {
+    for (const controls of this.hosted) this.updateControls(controls);
     const stale = new Set(this.bars.keys());
-    if (this.prefs.showBar && !this.stopped)
+    if (this.prefs.showBar && !this.stopped && !this.isHosted())
       this.app.workspace.iterateAllLeaves((leaf) => {
         const view = leaf.view;
         if (!(view instanceof MarkdownView) || view.getMode() !== "source") return;
         stale.delete(view);
         const bar = this.bars.get(view) ?? this.createBar(view);
         if (view.contentEl.previousElementSibling !== bar) view.contentEl.before(bar);
-        bar.style.setProperty("--mfb-text", this.prefs.lastText);
-        bar.style.setProperty("--mfb-highlight", this.prefs.lastHighlight);
-        const all = this.prefs.headingScope === "all";
-        const scope = bar.querySelector(".mfb-scope")!;
-        scope.textContent = all ? "All" : "Line";
-        scope.setAttribute("aria-pressed", String(all));
-        for (const control of Array.from(bar.querySelectorAll("button[data-add]"))) {
-          const adds = (control.getAttribute("data-add") === "true") !== this.prefs.reverseHeadings;
-          const label = headingLabel(adds, all);
-          control.setAttribute("title", label);
-          control.setAttribute("aria-label", label);
-        }
+        this.updateControls(bar);
       });
     for (const view of stale) {
       this.bars.get(view)?.remove();
@@ -434,11 +498,27 @@ export default class MarkdownFormatBar extends Plugin {
     bar.className = "mfb-bar";
     bar.setAttribute("role", "group");
     bar.setAttribute("aria-label", "Formatting");
+    this.createControls(view, bar);
+    button(bar, "Hide formatting bar", "×", () => {
+      this.toggle();
+      view.editor.focus();
+    });
+    this.bars.set(view, bar);
+    return bar;
+  }
+
+  private createControls(view: MarkdownView, bar: HTMLElement, ctx?: BarSectionContext) {
+    const anchor = (btn: HTMLElement) => {
+      const rect = btn.getBoundingClientRect();
+      if (ctx?.compact) ctx.closePopover?.();
+      return rect;
+    };
     const controls = bar.createDiv();
-    controls.className = "mfb-controls";
+    controls.className = ctx ? "mfb-controls mfb-hosted" : "mfb-controls";
     for (const kind of kinds) {
       const swatch = button(controls, labels[kind], kind === "text" ? "A" : "H", () => {
-        this.open(snapshot(view.editor, view.containerEl), kind, view.containerEl, swatch);
+        const target = snapshot(view.editor, view.containerEl);
+        this.open(target, kind, view.containerEl, anchor(swatch));
       });
       swatch.className = "mfb-" + kind;
     }
@@ -454,15 +534,12 @@ export default class MarkdownFormatBar extends Plugin {
       this.save();
     }).className = "mfb-scope";
     const levels = button(controls, "Remap heading levels", "H#", () => {
-      this.openLevels(view.editor, view.containerEl, levels);
+      const editor = view.editor;
+      const from = editor.posToOffset(editor.getCursor("from"));
+      this.openLevels(editor, view.containerEl, anchor(levels), from);
     });
     levels.className = "mfb-levels";
     levels.title = "Remap heading levels…";
-    button(bar, "Hide formatting bar", "×", () => {
-      this.toggle();
-      view.editor.focus();
-    });
-    this.bars.set(view, bar);
-    return bar;
+    return controls;
   }
 }

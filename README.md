@@ -2,6 +2,8 @@
 
 Color text, highlight phrases, and adjust Markdown headings on desktop and mobile. The formatting bar starts hidden. No runtime dependencies beyond Obsidian.
 
+With **Bar Organizer** active, the controls dock automatically in its **Format** section while editing. The toggle command and context menu then control the unified bar. If Bar Organizer is absent or disabled, or you disable the Format section, your saved standalone bar preference applies.
+
 ## Format a note
 
 In editing mode, select a phrase or place the cursor in a word. Open the editor context menu and choose **Text color** or **Highlight**. Choose a swatch or use the native color input. Arrow keys move between swatches, Enter applies, and Escape or a tap outside dismisses the picker.
@@ -12,7 +14,7 @@ With no selection inside an existing color or highlight, the action targets that
 
 Applying a color or highlight clears the selection and moves the cursor beyond the closing tags and one existing space or tab. At line end the plugin adds one space so you can keep typing unstyled text. Adjacent punctuation stays in place.
 
-Choose **Show formatting bar** for a single row above each Markdown editor. **A** and **H** open the pickers. **H−** removes a hash and **H+** adds one. Switch **Line** (current line or selection) to **All** (whole file) beside the heading buttons. This choice is saved across editors and can also be set under **Default heading bar scope**. The **×** hides the bar everywhere. Reading view stays clear.
+In standalone mode, choose **Show formatting bar** for a single row above each Markdown editor. **A** and **H** open the pickers. **H−** removes a hash and **H+** adds one. Switch **Line** (current line or selection) to **All** (whole file) beside the heading buttons. This choice is saved across editors and can also be set under **Default heading bar scope**. The **×** hides the bar everywhere. Reading view stays clear.
 
 Under **Settings → Markdown Format Bar**, edit or reorder both text palettes and named highlights, reset recent colors, reverse the heading buttons, or choose which menu entries appear. Text colors use six hex digits. Highlights accept eight including opacity, with A6 added to six-digit colors.
 

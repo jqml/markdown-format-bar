@@ -1,6 +1,6 @@
 {
   "name": "markdown-format-bar",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Hidable formatting bar, right-click text color & highlight swatches, and heading level controls for Markdown notes.",
   "main": "main.js",
   "scripts": {
